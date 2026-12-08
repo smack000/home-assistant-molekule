@@ -52,7 +52,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     api = hass.data[DOMAIN][entry.entry_id]["api"]
     
     sensors = []
-    
+
+    # The first refresh already ran in __init__.py. Running it again here meant
+    # a cloud error at that moment dropped every sensor with no retry.
     if not coordinator.data or "content" not in coordinator.data:
         _LOGGER.error("No data received from the Molekule API")
         return
@@ -117,6 +119,9 @@ class MolekuleSensorBase(CoordinatorEntity, SensorEntity):
     @property
     def available(self):
         """Return if entity is available."""
+        # Include the coordinator's own availability. Without it the sensors
+        # kept showing their last values as current while the cloud was
+        # unreachable, sometimes for weeks.
         return super().available and self._device is not None
 
 

@@ -36,6 +36,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     
     fans = []
 
+    # The first refresh already ran in __init__.py. Running it again here meant
+    # a cloud error at that moment dropped every fan with no retry.
     if not coordinator.data or "content" not in coordinator.data:
         _LOGGER.error("No data received from the Molekule API")
         return

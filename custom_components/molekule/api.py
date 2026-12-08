@@ -71,7 +71,12 @@ class MolekuleApi:
             await self._authenticate_unlocked()
 
     async def _authenticate_unlocked(self) -> None:
-        """Authenticate; the caller holds self._auth_lock."""
+        """Authenticate with the Molekule API. The caller must hold self._auth_lock.
+
+        This is split out of authenticate() so refresh_token(), which already
+        holds the lock, can fall back to a full login. asyncio.Lock isn't
+        reentrant, so calling authenticate() from there waited forever.
+        """
         try:
             loop = asyncio.get_running_loop()
             self.cognito = await loop.run_in_executor(
@@ -112,6 +117,9 @@ class MolekuleApi:
                 _LOGGER.debug("Successfully refreshed Molekule API token")
             except Exception as err:
                 _LOGGER.warning("Token refresh failed, re-authenticating: %s", str(err))
+                # We already hold _auth_lock here, so use the unlocked helper.
+                # Calling authenticate() deadlocked on the first failed refresh
+                # and stopped all polling until Home Assistant restarted.
                 await self._authenticate_unlocked()
 
     async def ensure_token_valid(self) -> None:
@@ -157,7 +165,11 @@ class MolekuleApi:
                             attempt + 1, self._retry_attempts, str(err))
                 if attempt + 1 < self._retry_attempts:
                     await asyncio.sleep(self._retry_delay * (attempt + 1))
-                    await self._close_session()  # Force session recreation
+                    # Close only the HTTP session so the next attempt gets a
+                    # fresh one. This used to call close(), which also shut down
+                    # the executor - after that every login failed with "cannot
+                    # schedule new futures after shutdown" until a reload.
+                    await self._close_session()
                     client_session = await self.session
                 else:
                     raise ApiConnectionError(f"Failed after {self._retry_attempts} attempts: {err}")
@@ -276,14 +288,18 @@ class MolekuleApi:
             return None
 
     async def _close_session(self) -> None:
-        """Close the HTTP session only; the executor stays usable."""
+        """Close the HTTP session only. The executor stays usable for logins."""
         async with self._session_lock:
             if self._session and not self._session.closed:
                 await self._session.close()
             self._session = None
 
     async def close(self) -> None:
-        """Close all connections."""
+        """Close the HTTP session and shut down the executor.
+
+        Call this only when the integration is unloading or setup has failed.
+        The API object can't log in again afterwards.
+        """
         await self._close_session()
 
         if self.executor:

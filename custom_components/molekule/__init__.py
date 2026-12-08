@@ -89,6 +89,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             
             return processed_data
 
+        # Let cancellation and our own UpdateFailed pass through untouched.
+        # Before this fix asyncio wasn't imported, so evaluating this clause
+        # raised NameError whenever the Molekule cloud returned an error (a 504,
+        # for example). Re-wrapping UpdateFailed below would also log a full
+        # traceback for an ordinary cloud outage.
         except (asyncio.CancelledError, UpdateFailed):
             raise
         except Exception as err:
@@ -103,7 +108,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         update_interval=timedelta(seconds=entry.options.get(CONF_REFRESH_RATE, CONF_REFRESH_RATE_DEFAULT)),
     )
 
-    # Fetch initial data so we have data when entities subscribe
+    # Fetch initial data so we have data when entities subscribe.
+    # If this first refresh fails, Home Assistant retries the whole setup later
+    # and builds a new MolekuleApi each time. Close this one first so the failed
+    # attempts don't leave HTTP sessions and executor threads behind.
     try:
         await coordinator.async_config_entry_first_refresh()
     except BaseException:

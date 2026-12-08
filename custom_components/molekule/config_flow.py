@@ -106,6 +106,9 @@ class MolekuleConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     @staticmethod
     @callback
     def async_get_options_flow(config_entry):
+        # Current Home Assistant sets OptionsFlow.config_entry itself and makes
+        # it read-only, so the old __init__ that assigned it raised
+        # AttributeError and the options dialog wouldn't open.
         return MolekuleOptionsFlow()
 
 
@@ -121,6 +124,11 @@ class MolekuleOptionsFlow(config_entries.OptionsFlow):
             step_id="init",
             data_schema=vol.Schema(
                 {
+                    # Saved under CONF_REFRESH_RATE because that's the key
+                    # __init__.py reads. It used to be saved as "sync_interval",
+                    # which nothing read, so changing it had no effect. The
+                    # 30 second minimum keeps the cloud API from being polled
+                    # too hard.
                     vol.Optional(
                         CONF_REFRESH_RATE,
                         default=self.config_entry.options.get(CONF_REFRESH_RATE, CONF_REFRESH_RATE_DEFAULT),
