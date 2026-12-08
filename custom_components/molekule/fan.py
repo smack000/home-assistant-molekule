@@ -1,5 +1,6 @@
 from homeassistant.core import HomeAssistant
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.components.fan import FanEntity, FanEntityFeature
 from homeassistant.util.percentage import (
     int_states_in_range,
@@ -109,12 +110,19 @@ class MolekuleFan(CoordinatorEntity, FanEntity):
     def speed_count(self):
         return int_states_in_range(self._speed_range)
 
+    def _check(self, ok: bool, action: str) -> None:
+        # The API methods return False when the cloud rejects a command or
+        # can't be reached. Raise so the service call fails and the user sees
+        # it, instead of the command looking like it worked.
+        if not ok:
+            raise HomeAssistantError(f"Molekule did not accept the command to {action}")
+
     async def async_set_percentage(self, percentage: int) -> None:
         if percentage == 0:
             await self.async_turn_off()
         else:
             speed = round(percentage_to_ranged_value(self._speed_range, percentage))
-            await self._api.set_fan_speed(self._device_id, speed)
+            self._check(await self._api.set_fan_speed(self._device_id, speed), "set the fan speed")
             await self.coordinator.async_request_refresh()
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
@@ -125,12 +133,15 @@ class MolekuleFan(CoordinatorEntity, FanEntity):
             return
             
         silent_auto = self.coordinator.config_entry.options.get(CONF_SILENT_AUTO, False)
-        await self._api.set_auto_mode(self._device_id, preset_mode == "auto", silent_auto)
+        self._check(
+            await self._api.set_auto_mode(self._device_id, preset_mode == "auto", silent_auto),
+            "set the preset mode",
+        )
         await self.coordinator.async_request_refresh()
 
     async def async_turn_on(self, percentage: int | None = None, preset_mode: str | None = None, **kwargs) -> None:
         if not self.is_on:
-            await self._api.set_power_status(self._device_id, True)
+            self._check(await self._api.set_power_status(self._device_id, True), "turn on")
         
         model = self._get_model()
         capabilities = MODEL_CAPABILITIES.get(model, DEFAULT_CAPABILITIES)
@@ -147,6 +158,6 @@ class MolekuleFan(CoordinatorEntity, FanEntity):
         await self.coordinator.async_request_refresh()
 
     async def async_turn_off(self, **kwargs) -> None:
-        await self._api.set_power_status(self._device_id, False)
+        self._check(await self._api.set_power_status(self._device_id, False), "turn off")
         await asyncio.sleep(5)
         await self.coordinator.async_request_refresh()

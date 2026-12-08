@@ -130,9 +130,15 @@ class MolekuleApi:
             await self.refresh_token()
 
     async def _make_request(
-        self, method: str, url: str, **kwargs
+        self, method: str, url: str, raise_on_error: bool = False, **kwargs
     ) -> Optional[Dict[str, Any]]:
-        """Make an API request with retry logic."""
+        """Make an API request with retry logic.
+
+        With raise_on_error, a reply that isn't a success raises
+        MolekuleApiError instead of returning None. The set_* commands use it:
+        None is also what a successful command with an empty reply returns, so
+        without it a rejected command looked the same as one that worked.
+        """
         await self.ensure_token_valid()
         client_session = await self.session
         headers = {"Authorization": self.token, **client_session.headers}
@@ -156,6 +162,10 @@ class MolekuleApi:
                             response.status,
                             await response.text()
                         )
+                        if raise_on_error and not 200 <= response.status < 300:
+                            raise MolekuleApiError(
+                                f"API request failed with status {response.status}"
+                            )
                         return None
                         
                     return await response.json()
@@ -174,6 +184,9 @@ class MolekuleApi:
                 else:
                     raise ApiConnectionError(f"Failed after {self._retry_attempts} attempts: {err}")
         
+        # Only reached when every attempt got a 401.
+        if raise_on_error:
+            raise MolekuleApiError("API request was not authorized")
         return None
 
     async def get_devices(self) -> Optional[Dict[str, Any]]:
@@ -237,6 +250,7 @@ class MolekuleApi:
             await self._make_request(
                 "POST",
                 url,
+                raise_on_error=True,
                 json={"status": "on" if status else "off"}
             )
             return True
@@ -251,6 +265,7 @@ class MolekuleApi:
             await self._make_request(
                 "POST",
                 url,
+                raise_on_error=True,
                 json={"fanSpeed": speed}
             )
             return True
@@ -268,6 +283,7 @@ class MolekuleApi:
                 await self._make_request(
                     "POST",
                     url,
+                    raise_on_error=True,
                     json={"silent": str(int(silent))}
                 )
                 return True
