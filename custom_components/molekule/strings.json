@@ -4,23 +4,31 @@
             "user": {
                 "data": {
                     "email": "Email",
-                    "password": "Password",
-                    "aqi_separate": "Separate AQI sensor",
-                    "silent_auto": "Silent auto mode"
+                    "password": "Password"
                 },
                 "description": "Enter your Molekule account credentials.",
                 "title": "Molekule"
             }
         },
         "error": {
-            "force_change_password": "You need to change your password before continuing. Please log in to your Molekule account and follow the instructions to change your password.",
             "invalid_auth": "Invalid authentication. Please check your email and password.",
-            "cannot_connect": "Failed to connect to device",
+            "cannot_connect": "Failed to connect to the Molekule cloud",
             "unknown": "An unexpected error occurred. Please try again later or check the logs for more information."
         },
         "abort": {
             "already_configured": "This Molekule account is already configured.",
             "reauth_successful": "Account configuration has been updated"
+        }
+    },
+    "options": {
+        "step": {
+            "init": {
+                "data": {
+                    "conf_refresh_rate": "Refresh rate (seconds, at least 30)",
+                    "conf_silent_auto": "Silent auto mode"
+                },
+                "title": "Molekule options"
+            }
         }
     }
 }
