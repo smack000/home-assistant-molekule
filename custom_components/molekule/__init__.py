@@ -11,6 +11,7 @@ from homeassistant.const import CONF_MODEL
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from .const import DOMAIN, MANUFACTURER, CONF_EMAIL, CONF_PASSWORD, CONF_REFRESH_RATE, CONF_REFRESH_RATE_DEFAULT
 from .api import MolekuleApi
+from .coordinator import MolekuleCoordinator
 
 PLATFORMS: list[str] = ["fan", "sensor"]
 _LOGGER = logging.getLogger(__name__)
@@ -36,6 +37,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 raise UpdateFailed("No data received from API")
                 
             processed_data = {"content": devices_data.get("content", [])}
+            coordinator.note_device_list(
+                {d["serialNumber"] for d in processed_data["content"]}
+            )
             
             # Fetch sensor data for each device
             for device in processed_data["content"]:
@@ -50,6 +54,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 device["pecoFilter"] = device.get("pecoFilter", "0")
                 device["mode"] = device.get("mode", "manual")
                 device["online"] = device.get("online", "false")
+
+                # Kept on the coordinator at once: this clears the pending
+                # commands the report shows, and entities read it before the
+                # rest of this poll is published.
+                coordinator.note_report(serial, device)
                 
                 # Only fetch sensor data for supported models
                 sensor_data = None
@@ -100,12 +109,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             _LOGGER.error(f"Error communicating with API: {err}", exc_info=True)
             raise UpdateFailed(f"Error communicating with API: {err}")
 
-    coordinator = DataUpdateCoordinator(
+    # Clamped: options saved before the form had an upper bound may hold any
+    # number, and timedelta() raises for a huge one, so setup would fail.
+    refresh_rate = min(
+        max(int(entry.options.get(CONF_REFRESH_RATE, CONF_REFRESH_RATE_DEFAULT)), 30),
+        86400,
+    )
+    coordinator = MolekuleCoordinator(
         hass,
         _LOGGER,
+        config_entry=entry,
         name="molekule_devices",
         update_method=async_update_data,
-        update_interval=timedelta(seconds=entry.options.get(CONF_REFRESH_RATE, CONF_REFRESH_RATE_DEFAULT)),
+        update_interval=timedelta(seconds=refresh_rate),
     )
 
     # Fetch initial data so we have data when entities subscribe.

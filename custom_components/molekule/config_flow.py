@@ -48,6 +48,8 @@ class MolekuleConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 _LOGGER.debug("Successfully authenticated with Molekule API")
             except Exception as auth_err:
                 _LOGGER.error("Authentication failed with exception: %s", str(auth_err), exc_info=True)
+                # Shut down its HTTP session and login thread; nothing else will.
+                await api.close()
                 raise AuthError("Failed to authenticate") from auth_err
             
             try:
@@ -132,7 +134,7 @@ class MolekuleOptionsFlow(config_entries.OptionsFlow):
                     vol.Optional(
                         CONF_REFRESH_RATE,
                         default=self.config_entry.options.get(CONF_REFRESH_RATE, CONF_REFRESH_RATE_DEFAULT),
-                    ): vol.All(int, vol.Range(min=30)),
+                    ): vol.All(int, vol.Range(min=30, max=86400)),
                     vol.Optional(
                         CONF_SILENT_AUTO,
                         default=self.config_entry.options.get(CONF_SILENT_AUTO, False),

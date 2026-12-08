@@ -1,5 +1,6 @@
 import aiohttp
 import asyncio
+import json
 from concurrent.futures import ThreadPoolExecutor
 from warrant import Cognito
 from .const import API_CLIENT_ID, API_POOL_ID, API_URL, API_REGION
@@ -167,20 +168,28 @@ class MolekuleApi:
                                 f"API request failed with status {response.status}"
                             )
                         return None
-                        
-                    return await response.json()
+
+                    # Parsed here, not with response.json(): an empty or non-JSON
+                    # body raised ContentTypeError, a ClientError, so the retry
+                    # loop below sent an accepted command twice more and then
+                    # reported it as failed.
+                    text = await response.text()
+                    if not text.strip():
+                        return None
+                    try:
+                        return json.loads(text)
+                    except ValueError:
+                        _LOGGER.warning("Reply to %s %s is not JSON", method, url)
+                        return None
                     
             except (aiohttp.ClientError, asyncio.TimeoutError) as err:
                 _LOGGER.error("Request failed (attempt %d/%d): %s",
                             attempt + 1, self._retry_attempts, str(err))
                 if attempt + 1 < self._retry_attempts:
                     await asyncio.sleep(self._retry_delay * (attempt + 1))
-                    # Close only the HTTP session so the next attempt gets a
-                    # fresh one. This used to call close(), which also shut down
-                    # the executor - after that every login failed with "cannot
-                    # schedule new futures after shutdown" until a reload.
-                    await self._close_session()
-                    client_session = await self.session
+                    # The HTTP session is kept: a poll or another command may be
+                    # using it, and closing it failed those with "Connector is
+                    # closed". aiohttp drops a broken connection by itself.
                 else:
                     raise ApiConnectionError(f"Failed after {self._retry_attempts} attempts: {err}")
         
