@@ -53,7 +53,8 @@ class Command:
             state["fanspeed"] = str(self.value)
             if state.get("mode") == "smart":
                 state["mode"] = "manual"
-        elif self.kind == AUTO:
+        elif self.kind == AUTO and state.get("mode") != "off":
+            # Whether auto mode also turns an off purifier on is not known.
             state["mode"] = "smart"
 
     def shown_by(self, report: dict[str, Any]) -> bool:
@@ -64,6 +65,7 @@ class Command:
         if self.kind == SPEED:
             return str(report.get("fanspeed")) == str(self.value) and mode != "smart"
         return mode == "smart"
+
 
 
 class CommandFailed(HomeAssistantError):
@@ -82,6 +84,7 @@ class MolekuleCoordinator(DataUpdateCoordinator):
         self._locks: dict[str, asyncio.Lock] = {}
         self._windows: dict[str, CALLBACK_TYPE] = {}
         self._follow_ups: list[CALLBACK_TYPE] = []
+        self._shut_down = False
 
     # ------------------------------------------------------------------ state
 
@@ -161,6 +164,7 @@ class MolekuleCoordinator(DataUpdateCoordinator):
         self.async_update_listeners()
 
         accepted: list[Command] = []
+        attempted = False
         try:
             async with self._locks.setdefault(serial, asyncio.Lock()):
                 for step in steps:
@@ -169,9 +173,13 @@ class MolekuleCoordinator(DataUpdateCoordinator):
                         if before is not None and before.get("mode") != "off":
                             self._remove(serial, step)
                             continue
+                    attempted = True
                     if not await send(step):
                         raise CommandFailed(self._refused_message(step, accepted))
                     step.sent = True
+                    # The window runs from acceptance, not from the ask.
+                    step.created = self.hass.loop.time()
+                    self._reschedule_window(serial)
                     accepted.append(step)
         except BaseException:
             # Remove only what was refused or never sent. A command the cloud
@@ -180,7 +188,9 @@ class MolekuleCoordinator(DataUpdateCoordinator):
                 if not step.sent:
                     self._remove(serial, step)
             self.async_update_listeners()
-            if accepted:
+            # A refusal can be a timeout the cloud acted on, and a cancelled
+            # request may have arrived: read back either way.
+            if attempted:
                 self._schedule_follow_ups()
             raise
         if accepted:
@@ -214,28 +224,40 @@ class MolekuleCoordinator(DataUpdateCoordinator):
         if not pending:
             self._pending.pop(serial, None)
             return
+        if self._shut_down:
+            return
         newest = max(c.created for c in pending)
         delay = max(newest + PENDING_WINDOW - self.hass.loop.time(), 0)
 
         @callback
         def _expire(_now: Any) -> None:
             self._windows.pop(serial, None)
-            queue = self._pending.get(serial, [])
             # Commands still waiting for the lock belong to a running call; it
             # removes them itself if they are not sent.
-            queue[:] = [c for c in queue if not c.sent]
-            if not queue:
-                self._pending.pop(serial, None)
-            self.async_update_listeners()
+            expired = [c for c in self._pending.get(serial, []) if c.sent]
             if self.config_entry is not None:
                 self.config_entry.async_create_background_task(
-                    self.hass, self.async_refresh(), "molekule window refresh"
+                    self.hass, self._end_window(serial, expired), "molekule window refresh"
                 )
 
         self._windows[serial] = async_call_later(self.hass, delay, _expire)
 
+    async def _end_window(self, serial: str, expired: list[Command]) -> None:
+        """Read the purifier, then drop the expired commands the report did not show.
+
+        Read first: dropping first published the report from before the command
+        for a moment (off, on, off), and automations saw changes that never happened.
+        """
+        await self.async_refresh()
+        queue = self._pending.get(serial, [])
+        queue[:] = [c for c in queue if not any(c is e for e in expired)]
+        self._reschedule_window(serial)
+        self.async_update_listeners()
+
     @callback
     def _schedule_follow_ups(self) -> None:
+        if self._shut_down:
+            return
         for cancel in self._follow_ups:
             cancel()
 
@@ -250,6 +272,7 @@ class MolekuleCoordinator(DataUpdateCoordinator):
 
     async def async_shutdown(self) -> None:
         """Cancel the timers."""
+        self._shut_down = True
         for cancel in [*self._follow_ups, *self._windows.values()]:
             cancel()
         self._follow_ups = []

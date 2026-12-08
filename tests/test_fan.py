@@ -3,7 +3,9 @@ import asyncio
 from datetime import timedelta
 
 import pytest
+from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
@@ -246,3 +248,110 @@ async def test_report_before_the_send_does_not_confirm_it(hass, make_entry):
         await task
     await coord.async_refresh()  # a report that lags the command
     assert hass.states.get(FAN).attributes["percentage"] == 50
+
+
+async def settle():
+    for _ in range(50):
+        await asyncio.sleep(0)
+
+
+async def test_window_end_shows_no_stale_state(hass, make_entry):
+    """The purifier did the off after the last follow-up; no poll saw it before the
+    window ended. The fan must not flash on and back off."""
+    entry, api = await make_entry([device(mode="manual")], options={"conf_refresh_rate": 3600})
+    await call(hass, "turn_off")
+    now = dt_util.utcnow()
+    async_fire_time_changed(hass, now + timedelta(seconds=100))
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, now + timedelta(seconds=200))
+    await hass.async_block_till_done()
+    api.report()  # now reports off; nothing polls until the window ends
+    seen = []
+    async_track_state_change_event(
+        hass, [FAN], callback(lambda e: seen.append(e.data["new_state"].state))
+    )
+    async_fire_time_changed(hass, now + timedelta(seconds=301))
+    await hass.async_block_till_done()
+    assert hass.states.get(FAN).state == "off"
+    assert seen == []
+
+
+async def test_command_accepted_after_the_window_still_expires(hass, make_entry):
+    """Waiting for the lock when the window ends, accepted later, never reported."""
+    entry, api = await make_entry(
+        [device(mode="manual", fanspeed="2")], options={"conf_refresh_rate": 3600}
+    )
+    api.hold = {"power": asyncio.Event()}
+    off = start(hass, "turn_off")
+    async with asyncio.timeout(5):
+        await api.started.wait()
+    speed = start(hass, "set_percentage", percentage=100)
+    await asyncio.sleep(0)
+    now = dt_util.utcnow()
+    async_fire_time_changed(hass, now + timedelta(seconds=301))
+    await settle()
+    api.hold["power"].set()
+    async with asyncio.timeout(5):
+        await asyncio.gather(off, speed)
+    async_fire_time_changed(hass, now + timedelta(seconds=2000))
+    await hass.async_block_till_done()
+    assert not coordinator(hass, entry)._pending
+    assert hass.states.get(FAN).state == "on"
+
+
+async def test_no_timers_after_unload(hass, make_entry):
+    entry, api = await make_entry([device(mode="manual")])
+    coord = coordinator(hass, entry)
+    api.hold = {"power": asyncio.Event()}
+    off = start(hass, "turn_off")
+    async with asyncio.timeout(5):
+        await api.started.wait()
+    await hass.config_entries.async_unload(entry.entry_id)
+    api.hold["power"].set()
+    async with asyncio.timeout(5):
+        await asyncio.gather(off, return_exceptions=True)
+    assert coord._follow_ups == []
+    assert coord._windows == {}
+
+
+async def test_cancel_in_flight_still_reads_back(hass, make_entry):
+    """Cancelled while the request is out: the cloud may have it; read it back."""
+    entry, api = await make_entry([device(mode="manual")], options={"conf_refresh_rate": 3600})
+    api.hold = {"power": asyncio.Event()}
+    task = start(hass, "turn_off")
+    async with asyncio.timeout(5):
+        await api.started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    api.reported["SN1"]["mode"] = "off"  # the cloud did get it
+    polls = api.polls
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=100))
+    await hass.async_block_till_done()
+    assert api.polls > polls
+    assert hass.states.get(FAN).state == "off"
+
+
+async def test_refused_command_is_still_read_back(hass, make_entry):
+    """A refusal can be three timeouts the cloud acted on."""
+    entry, api = await make_entry([device(mode="manual")], options={"conf_refresh_rate": 3600})
+    api.refuse = {"power"}
+    with pytest.raises(HomeAssistantError):
+        await call(hass, "turn_off")
+    api.reported["SN1"]["mode"] = "off"
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=100))
+    await hass.async_block_till_done()
+    assert hass.states.get(FAN).state == "off"
+
+
+async def test_turn_on_at_zero_percent_turns_off(hass, make_entry):
+    entry, api = await make_entry([device(mode="manual", fanspeed="2")])
+    await call(hass, "turn_on", percentage=0)
+    assert api.commands == [("power", False)]
+    assert hass.states.get(FAN).state == "off"
+
+
+async def test_auto_while_off_stays_off(hass, make_entry):
+    entry, api = await make_entry([device(mode="off", fanspeed="2")])
+    await call(hass, "set_preset_mode", preset_mode="auto")
+    assert hass.states.get(FAN).state == "off"
