@@ -52,7 +52,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     api = hass.data[DOMAIN][entry.entry_id]["api"]
     
     sensors = []
-    await coordinator.async_config_entry_first_refresh()
     
     if not coordinator.data or "content" not in coordinator.data:
         _LOGGER.error("No data received from the Molekule API")
@@ -118,7 +117,7 @@ class MolekuleSensorBase(CoordinatorEntity, SensorEntity):
     @property
     def available(self):
         """Return if entity is available."""
-        return self._device is not None
+        return super().available and self._device is not None
 
 
 class MolekuleAirQualitySensor(MolekuleSensorBase):

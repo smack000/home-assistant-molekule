@@ -68,17 +68,21 @@ class MolekuleApi:
     async def authenticate(self) -> None:
         """Authenticate with the Molekule API."""
         async with self._auth_lock:
-            try:
-                loop = asyncio.get_running_loop()
-                self.cognito = await loop.run_in_executor(
-                    self.executor, self._create_and_authenticate_cognito
-                )
-                self.token = self.cognito.id_token
-                self.token_expiration = datetime.now() + timedelta(hours=1)
-                _LOGGER.debug("Successfully authenticated with Molekule API")
-            except Exception as err:
-                _LOGGER.error("Authentication failed: %s", str(err))
-                raise AuthenticationError(f"Failed to authenticate: {err}") from err
+            await self._authenticate_unlocked()
+
+    async def _authenticate_unlocked(self) -> None:
+        """Authenticate; the caller holds self._auth_lock."""
+        try:
+            loop = asyncio.get_running_loop()
+            self.cognito = await loop.run_in_executor(
+                self.executor, self._create_and_authenticate_cognito
+            )
+            self.token = self.cognito.id_token
+            self.token_expiration = datetime.now() + timedelta(hours=1)
+            _LOGGER.debug("Successfully authenticated with Molekule API")
+        except Exception as err:
+            _LOGGER.error("Authentication failed: %s", str(err))
+            raise AuthenticationError(f"Failed to authenticate: {err}") from err
 
     def _create_and_authenticate_cognito(self) -> Cognito:
         """Create and authenticate Cognito client in executor."""
@@ -108,7 +112,7 @@ class MolekuleApi:
                 _LOGGER.debug("Successfully refreshed Molekule API token")
             except Exception as err:
                 _LOGGER.warning("Token refresh failed, re-authenticating: %s", str(err))
-                await self.authenticate()
+                await self._authenticate_unlocked()
 
     async def ensure_token_valid(self) -> None:
         """Ensure the authentication token is valid."""
@@ -153,7 +157,7 @@ class MolekuleApi:
                             attempt + 1, self._retry_attempts, str(err))
                 if attempt + 1 < self._retry_attempts:
                     await asyncio.sleep(self._retry_delay * (attempt + 1))
-                    await self.close()  # Force session recreation
+                    await self._close_session()  # Force session recreation
                     client_session = await self.session
                 else:
                     raise ApiConnectionError(f"Failed after {self._retry_attempts} attempts: {err}")
@@ -271,12 +275,16 @@ class MolekuleApi:
             _LOGGER.error("Failed to get AQI: %s", str(err))
             return None
 
-    async def close(self) -> None:
-        """Close all connections."""
+    async def _close_session(self) -> None:
+        """Close the HTTP session only; the executor stays usable."""
         async with self._session_lock:
             if self._session and not self._session.closed:
                 await self._session.close()
-                self._session = None
-        
+            self._session = None
+
+    async def close(self) -> None:
+        """Close all connections."""
+        await self._close_session()
+
         if self.executor:
             self.executor.shutdown(wait=False)

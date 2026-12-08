@@ -106,14 +106,10 @@ class MolekuleConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     @staticmethod
     @callback
     def async_get_options_flow(config_entry):
-        return MolekuleOptionsFlow(config_entry)
+        return MolekuleOptionsFlow()
 
 
 class MolekuleOptionsFlow(config_entries.OptionsFlow):
-    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
-        """Initialize options flow."""
-        self.config_entry = config_entry
-
     async def async_step_init(
         self, user_input: Optional[Dict[str, Any]] = None
     ) -> FlowResult:
@@ -126,9 +122,9 @@ class MolekuleOptionsFlow(config_entries.OptionsFlow):
             data_schema=vol.Schema(
                 {
                     vol.Optional(
-                        "sync_interval",
+                        CONF_REFRESH_RATE,
                         default=self.config_entry.options.get(CONF_REFRESH_RATE, CONF_REFRESH_RATE_DEFAULT),
-                    ): int,
+                    ): vol.All(int, vol.Range(min=30)),
                     vol.Optional(
                         CONF_SILENT_AUTO,
                         default=self.config_entry.options.get(CONF_SILENT_AUTO, False),

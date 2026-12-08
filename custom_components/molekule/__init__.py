@@ -1,4 +1,5 @@
 from __future__ import annotations
+import asyncio
 import logging
 from datetime import timedelta
 from homeassistant.core import HomeAssistant
@@ -88,7 +89,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             
             return processed_data
 
-        except asyncio.CancelledError:
+        except (asyncio.CancelledError, UpdateFailed):
             raise
         except Exception as err:
             _LOGGER.error(f"Error communicating with API: {err}", exc_info=True)
@@ -103,7 +104,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
 
     # Fetch initial data so we have data when entities subscribe
-    await coordinator.async_config_entry_first_refresh()
+    try:
+        await coordinator.async_config_entry_first_refresh()
+    except BaseException:
+        await api.close()
+        raise
 
     hass.data[DOMAIN][entry.entry_id] = {
         "api": api,
