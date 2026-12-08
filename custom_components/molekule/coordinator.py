@@ -224,9 +224,13 @@ class MolekuleCoordinator(DataUpdateCoordinator):
         if not pending:
             self._pending.pop(serial, None)
             return
-        if self._shut_down:
+        # Only accepted commands: an unsent one gets its window when the cloud
+        # accepts it. Counting it re-armed a window that had already ended, and
+        # the cloud was polled back to back while a slow send was out.
+        sent = [c for c in pending if c.sent]
+        if self._shut_down or not sent:
             return
-        newest = max(c.created for c in pending)
+        newest = max(c.created for c in sent)
         delay = max(newest + PENDING_WINDOW - self.hass.loop.time(), 0)
 
         @callback
