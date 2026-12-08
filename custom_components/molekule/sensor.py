@@ -189,6 +189,20 @@ class MolekuleHumiditySensor(MolekuleSensorBase):
     def native_value(self):
         return self.coordinator.data.get(self._device_id, {}).get('RH')
 
+    @property
+    def available(self):
+        """Return if entity is available."""
+        # The Air Pro keeps reporting CO2, VOC and particles in standby, but it
+        # sends humidity as 0 until the fan is running again. A real indoor
+        # reading is never 0 %, so treat that case as unavailable instead of
+        # recording a false 0 in history and statistics. Checked on an Air Pro
+        # with firmware 10.1.44.3 - humidity read 48 % within one 5 minute
+        # sample of turning the fan on.
+        if super().available and self._device and self._device.get("mode") == "off":
+            if self.native_value in (0, 0.0):
+                return False
+        return super().available
+
 class MolekulePM25Sensor(MolekuleSensorBase):
     def __init__(self, coordinator: DataUpdateCoordinator, device_id: str, api):
         super().__init__(coordinator, device_id, api, "PM2.5")
