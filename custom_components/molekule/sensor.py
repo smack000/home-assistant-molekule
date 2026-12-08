@@ -189,6 +189,21 @@ class MolekuleHumiditySensor(MolekuleSensorBase):
     def native_value(self):
         return self.coordinator.data.get(self._device_id, {}).get('RH')
 
+    @property
+    def available(self):
+        """Return if entity is available."""
+        # Report the Air Pro's humidity as unavailable while it is in standby
+        # (mode "off"). On one Air Pro running firmware 10.1.44.3, the cloud
+        # reported humidity as 0.0 every 5 minutes for about six weeks, while
+        # CO2, VOC, and particle readings kept changing. With the fan on at the
+        # lowest speed, humidity read 48 % at the next sample. Back in standby
+        # it read 48, then 47, 47, and 47 %. This looks like a held reading
+        # rather than a live one, so the sensor stays unavailable until the
+        # purifier is on.
+        if self._device and self._device.get("mode") == "off":
+            return False
+        return super().available
+
 class MolekulePM25Sensor(MolekuleSensorBase):
     def __init__(self, coordinator: DataUpdateCoordinator, device_id: str, api):
         super().__init__(coordinator, device_id, api, "PM2.5")
