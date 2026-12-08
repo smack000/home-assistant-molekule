@@ -109,7 +109,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
 
     # Fetch initial data so we have data when entities subscribe
-    await coordinator.async_config_entry_first_refresh()
+    # If this first refresh fails, Home Assistant retries the whole setup later
+    # and creates a new MolekuleApi each time. Close this one first so that
+    # failed attempts do not leave HTTP sessions and executor threads behind.
+    try:
+        await coordinator.async_config_entry_first_refresh()
+    except BaseException:
+        await api.close()
+        raise
 
     hass.data[DOMAIN][entry.entry_id] = {
         "api": api,
