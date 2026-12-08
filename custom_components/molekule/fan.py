@@ -171,6 +171,10 @@ class MolekuleFan(CoordinatorEntity, FanEntity):
         await self._run(*self._preset_steps(preset_mode))
 
     async def async_turn_on(self, percentage: int | None = None, preset_mode: str | None = None, **kwargs) -> None:
+        if percentage == 0:
+            # 0 % is off, as in set_percentage.
+            await self.async_turn_off()
+            return
         # The power-on is skipped under the coordinator's lock if the purifier is
         # already on by then.
         steps = [Command(POWER, True)]
