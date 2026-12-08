@@ -106,14 +106,13 @@ class MolekuleConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     @staticmethod
     @callback
     def async_get_options_flow(config_entry):
-        return MolekuleOptionsFlow(config_entry)
+        # Current Home Assistant sets OptionsFlow.config_entry itself and makes
+        # it read-only. The old __init__ assigned it, which raised
+        # AttributeError, so the options dialog did not open.
+        return MolekuleOptionsFlow()
 
 
 class MolekuleOptionsFlow(config_entries.OptionsFlow):
-    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
-        """Initialize options flow."""
-        self.config_entry = config_entry
-
     async def async_step_init(
         self, user_input: Optional[Dict[str, Any]] = None
     ) -> FlowResult:
@@ -125,10 +124,17 @@ class MolekuleOptionsFlow(config_entries.OptionsFlow):
             step_id="init",
             data_schema=vol.Schema(
                 {
+                    # Saved under CONF_REFRESH_RATE because __init__.py reads
+                    # that key. The form used to save "sync_interval", which
+                    # nothing read, so a new refresh rate had no effect. The
+                    # 30 second minimum stops a value such as 0 from polling the
+                    # cloud continuously, since each refresh makes one request
+                    # for the device list and one more for each device with
+                    # sensor data.
                     vol.Optional(
-                        "sync_interval",
+                        CONF_REFRESH_RATE,
                         default=self.config_entry.options.get(CONF_REFRESH_RATE, CONF_REFRESH_RATE_DEFAULT),
-                    ): int,
+                    ): vol.All(int, vol.Range(min=30)),
                     vol.Optional(
                         CONF_SILENT_AUTO,
                         default=self.config_entry.options.get(CONF_SILENT_AUTO, False),
