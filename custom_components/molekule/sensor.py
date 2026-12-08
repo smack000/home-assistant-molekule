@@ -101,7 +101,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     if not sensors:
         _LOGGER.warning("No compatible Molekule devices found. No sensors created.")
     
-    async_add_entities(sensors, True)
+    # No update_before_add: the coordinator already holds fresh data, and asking
+    # for an update here made one more full round of cloud requests at startup.
+    async_add_entities(sensors)
 
 class MolekuleSensorBase(CoordinatorEntity, SensorEntity):
     def __init__(self, coordinator: DataUpdateCoordinator, device_id: str, api, sensor_type: str):
