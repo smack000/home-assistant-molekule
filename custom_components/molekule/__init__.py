@@ -1,4 +1,5 @@
 from __future__ import annotations
+import asyncio
 import logging
 from datetime import timedelta
 from homeassistant.core import HomeAssistant
@@ -88,7 +89,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             
             return processed_data
 
-        except asyncio.CancelledError:
+        # Let cancellation and UpdateFailed pass through unchanged. Without
+        # the asyncio import, evaluating this clause raised NameError whenever
+        # the code above raised, for example during a Molekule cloud 504.
+        # Wrapping UpdateFailed again below would also log a full traceback
+        # for an ordinary cloud outage.
+        except (asyncio.CancelledError, UpdateFailed):
             raise
         except Exception as err:
             _LOGGER.error(f"Error communicating with API: {err}", exc_info=True)
