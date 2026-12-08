@@ -46,7 +46,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     for device in coordinator.data["content"]:
         fans.append(MolekuleFan(coordinator, device["serialNumber"], api))
     
-    async_add_entities(fans, True)
+    # No update_before_add: the coordinator already holds fresh data, and asking
+    # for an update here made one more full round of cloud requests at startup.
+    async_add_entities(fans)
 
 class MolekuleFan(CoordinatorEntity, FanEntity):
     def __init__(self, coordinator: DataUpdateCoordinator, device_id: str, api):
