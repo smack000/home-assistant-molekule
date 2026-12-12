@@ -5,8 +5,7 @@ from datetime import timedelta
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.helpers.device_registry import DeviceEntryType
-from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.const import CONF_MODEL
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from .const import DOMAIN, MANUFACTURER, CONF_EMAIL, CONF_PASSWORD, CONF_REFRESH_RATE, CONF_REFRESH_RATE_DEFAULT
@@ -80,20 +79,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                         "CO2": None,
                     }
                 
-                # Create DeviceInfo
+                # Build every field before creating the DeviceInfo. Core 2026.12
+                # made device infos dataclasses and deprecated reading or
+                # changing them as dicts (device_info["identifiers"]), which
+                # logged a warning on every start.
+                identifiers = {(DOMAIN, serial)}
+                extra = {}
+                if mac_address:
+                    identifiers.add((DOMAIN, mac_address))
+                    extra["connections"] = {("mac", mac_address)}
                 device_info = DeviceInfo(
-                    identifiers={(DOMAIN, serial)},
+                    identifiers=identifiers,
                     name=device.get("name", f"Molekule {serial}"),
                     manufacturer=MANUFACTURER,
                     model=device_model,
                     sw_version=device.get("firmwareVersion", "Unknown"),
+                    **extra,
                 )
-                
-                # Add mac address if available
-                if mac_address:
-                    device_info["identifiers"].add((DOMAIN, mac_address))
-                    device_info["connections"] = {("mac", mac_address)}
-                
+
                 processed_data[serial]["device_info"] = device_info
             
             return processed_data
