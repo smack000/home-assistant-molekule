@@ -1,0 +1,3 @@
+# Check out LF on every machine. Files copied to a Home Assistant host must match git byte for byte.
+* text=auto eol=lf
+*.png binary
